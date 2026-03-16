@@ -1,0 +1,29 @@
+# Dockerfile.test — Test Runner
+#
+# Builds on top of Dockerfile.spark (same Java + Spark environment
+# as production) and adds pytest. This ensures tests run in the
+# exact same environment as the pipeline itself.
+#
+# Build and run:
+#   docker build -f Dockerfile.spark -t pipeline-spark .
+#   docker build -f Dockerfile.test -t pipeline-test .
+#   docker run --rm pipeline-test
+
+FROM pipeline-spark
+
+# Install test-only dependencies on top of the spark base image
+RUN pip install --no-cache-dir \
+    pytest==7.4.0 \
+    pytest-mock==3.11.1
+
+# Copy the full project into the container
+WORKDIR /app
+COPY config/       ./config/
+COPY producer/     ./producer/
+COPY spark_streaming/ ./spark_streaming/
+COPY batch_jobs/   ./batch_jobs/
+COPY sql_analytics/ ./sql_analytics/
+COPY tests/        ./tests/
+
+# Run unit tests by default
+CMD ["python3", "-m", "pytest", "tests/unit/", "-v"]

@@ -1,0 +1,182 @@
+version: '3.8'
+
+services:
+
+  # ─────────────────────────────────────────────
+  # ZOOKEEPER
+  # Kafka's coordination service.
+  # Manages broker metadata, leader election,
+  # and topic/partition state. Kafka cannot
+  # start without it.
+  # ─────────────────────────────────────────────
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.4.0
+    container_name: zookeeper
+    restart: unless-stopped
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    networks:
+      - pipeline-network
+
+  # ─────────────────────────────────────────────
+  # KAFKA BROKER
+  # The message bus. Receives events from the
+  # Python producer and serves them to Spark
+  # Structured Streaming.
+  #
+  # Two listeners:
+  #   PLAINTEXT        → container-to-container
+  #                      (Spark worker uses this)
+  #   PLAINTEXT_HOST   → host machine to container
+  #                      (Python producer uses this)
+  #
+  # Auto topic creation is OFF — we create topics
+  # explicitly via KafkaAdminClient in the producer.
+  # ─────────────────────────────────────────────
+  kafka:
+    image: confluentinc/cp-kafka:7.4.0
+    container_name: kafka
+    restart: unless-stopped
+    depends_on:
+      - zookeeper
+    ports:
+      - "9092:9092"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,PLAINTEXT_HOST://localhost:9092
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: 'false'
+      KAFKA_LOG_RETENTION_HOURS: 168
+    networks:
+      - pipeline-network
+
+  # ─────────────────────────────────────────────
+  # KAFKA UI
+  # Browser-based dashboard at localhost:8080.
+  # Use it to:
+  #   - Watch messages arrive in real time
+  #   - Inspect partition distribution
+  #   - Check consumer group lag
+  #   - Browse individual JSON messages
+  # ─────────────────────────────────────────────
+  kafka-ui:
+    image: provectuslabs/kafka-ui:v0.7.1
+    container_name: kafka-ui
+    restart: unless-stopped
+    depends_on:
+      - kafka
+    ports:
+      - "8080:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:29092
+      KAFKA_CLUSTERS_0_ZOOKEEPER: zookeeper:2181
+    networks:
+      - pipeline-network
+
+  # ─────────────────────────────────────────────
+  # SPARK MASTER
+  # The cluster coordinator. Does not run
+  # computations itself — it assigns tasks to
+  # workers and tracks job progress.
+  #
+  # Web UI at localhost:8081 — see jobs,
+  # stages, and executor status.
+  # ─────────────────────────────────────────────
+  spark-master:
+    build:
+      context: .
+      dockerfile: Dockerfile.spark
+    container_name: spark-master
+    restart: unless-stopped
+    environment:
+      SPARK_MODE: master
+      SPARK_MASTER_HOST: spark-master
+    ports:
+      - "7077:7077"
+      - "8081:8080"
+    volumes:
+      - ./warehouse:/opt/warehouse
+      - ./data:/opt/data
+      - ./spark_streaming:/opt/spark_streaming
+      - ./batch_jobs:/opt/batch_jobs
+      - ./sql_analytics:/opt/sql_analytics
+      - ./config:/opt/config
+      - ./schemas:/opt/schemas
+    networks:
+      - pipeline-network
+
+  # ─────────────────────────────────────────────
+  # SPARK WORKER
+  # The actual computation node. Reads from
+  # Kafka, applies transformations, and writes
+  # Parquet/Avro files to the warehouse.
+  #
+  # Configured with 2 cores and 2GB RAM for
+  # local development on the Olist dataset.
+  # Scale up cores/memory for larger workloads.
+  # ─────────────────────────────────────────────
+  spark-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.spark
+    container_name: spark-worker
+    restart: unless-stopped
+    depends_on:
+      - spark-master
+    environment:
+      SPARK_MODE: worker
+      SPARK_MASTER_URL: spark://spark-master:7077
+      SPARK_WORKER_CORES: 2
+      SPARK_WORKER_MEMORY: 2g
+    volumes:
+      - ./warehouse:/opt/warehouse
+      - ./data:/opt/data
+      - ./spark_streaming:/opt/spark_streaming
+      - ./batch_jobs:/opt/batch_jobs
+      - ./sql_analytics:/opt/sql_analytics
+      - ./config:/opt/config
+      - ./schemas:/opt/schemas
+    networks:
+      - pipeline-network
+
+  # ─────────────────────────────────────────────
+  # PRODUCER
+  # Reads Olist CSVs and publishes all events to
+  # Kafka in chronological order.
+  #
+  # Built from our Dockerfile — not a pre-built image.
+  # Waits for Kafka to be ready before starting.
+  # data/ is mounted so CSVs are accessible inside
+  # the container without being baked into the image.
+  # ─────────────────────────────────────────────
+  producer:
+    build: .
+    container_name: producer
+    depends_on:
+      - kafka
+    env_file:
+      - .env
+    environment:
+      KAFKA_BROKER_EXTERNAL: kafka:29092
+    volumes:
+      - ./data:/app/data
+    networks:
+      - pipeline-network
+
+# ─────────────────────────────────────────────
+# SHARED NETWORK
+# All services communicate using service names
+# (e.g. kafka:29092) instead of IP addresses.
+# Spark worker uses PLAINTEXT://kafka:29092
+# Python producer uses localhost:9092
+# ─────────────────────────────────────────────
+networks:
+  pipeline-network:
+    driver: bridge

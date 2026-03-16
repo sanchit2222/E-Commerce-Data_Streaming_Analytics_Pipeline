@@ -1,0 +1,53 @@
+# Dockerfile.spark — Standalone Spark Node (Master + Worker)
+#
+# Built from python:3.10-slim + OpenJDK 17 + Spark 3.5.3 tarball.
+# Used because no maintained pre-built standalone Spark image exists
+# on Docker Hub (bitnami removed versioned tags in late 2024).
+#
+# Includes Kafka connector JARs so the streaming job can read topics.
+
+FROM python:3.10-slim
+
+# ── System: Java + curl ────────────────────────────────────────────
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    openjdk-17-jdk-headless \
+    curl \
+    procps \
+    && rm -rf /var/lib/apt/lists/*
+
+ENV JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
+
+# ── Spark 3.5.3 ───────────────────────────────────────────────────
+ENV SPARK_VERSION=3.5.3
+ENV SPARK_HOME=/opt/spark
+ENV PATH=$PATH:$SPARK_HOME/bin:$SPARK_HOME/sbin
+
+RUN curl -fsSL https://archive.apache.org/dist/spark/spark-${SPARK_VERSION}/spark-${SPARK_VERSION}-bin-hadoop3.tgz \
+    | tar -xz -C /opt \
+    && mv /opt/spark-${SPARK_VERSION}-bin-hadoop3 $SPARK_HOME
+
+# ── Kafka connector JARs ──────────────────────────────────────────
+RUN curl -fsSL https://repo1.maven.org/maven2/org/apache/spark/spark-sql-kafka-0-10_2.12/3.5.3/spark-sql-kafka-0-10_2.12-3.5.3.jar \
+        -o $SPARK_HOME/jars/spark-sql-kafka-0-10_2.12-3.5.3.jar \
+    && curl -fsSL https://repo1.maven.org/maven2/org/apache/kafka/kafka-clients/3.4.1/kafka-clients-3.4.1.jar \
+        -o $SPARK_HOME/jars/kafka-clients-3.4.1.jar \
+    && curl -fsSL https://repo1.maven.org/maven2/org/apache/spark/spark-token-provider-kafka-0-10_2.12/3.5.3/spark-token-provider-kafka-0-10_2.12-3.5.3.jar \
+        -o $SPARK_HOME/jars/spark-token-provider-kafka-0-10_2.12-3.5.3.jar \
+    && curl -fsSL https://repo1.maven.org/maven2/org/apache/commons/commons-pool2/2.11.1/commons-pool2-2.11.1.jar \
+        -o $SPARK_HOME/jars/commons-pool2-2.11.1.jar
+
+# ── PySpark + pipeline Python deps ───────────────────────────────
+ENV PYTHONPATH=$SPARK_HOME/python:$SPARK_HOME/python/lib/py4j-0.10.9.7-src.zip
+ENV PYSPARK_PYTHON=python3
+
+RUN pip install --no-cache-dir \
+    kafka-python==2.0.2 \
+    pandas==2.0.3
+
+# ── Entrypoint: starts master or worker based on SPARK_MODE ──────
+COPY docker-entrypoint.sh /docker-entrypoint.sh
+RUN chmod +x /docker-entrypoint.sh
+
+EXPOSE 7077 8080 8081
+
+ENTRYPOINT ["/docker-entrypoint.sh"]

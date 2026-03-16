@@ -1,0 +1,15 @@
+# Runtime
+kafka-python==2.0.2
+pandas==2.1.0
+
+# Spark is pre-installed in the container image.
+# Listed here for version reference only — do not pip install on workers.
+pyspark==3.4.1
+
+# Testing
+pytest==7.4.0
+pytest-mock==3.11.1
+
+# Dev tooling
+black==23.7.0
+flake8==6.1.0

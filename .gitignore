@@ -1,0 +1,23 @@
+# Python
+**/__pycache__/
+**/*.pyc
+*.egg-info/
+.venv/
+.venv310/
+dist/
+.pytest_cache/
+
+# Environment — never commit real values
+.env
+
+# Data — CSVs are too large for git, warehouse output is generated
+data/
+warehouse/
+
+# Spark local mode creates these automatically
+derby.log
+metastore_db/
+
+# IDE
+.vscode/
+.idea/
